@@ -1,6 +1,7 @@
 import os
 import secrets
 
+from api.constants import DEFAULT_KAFKA_BROKERS
 from api.constants import SERVICE_NAME as SERVICE
 
 SECRET_KEY = os.getenv("DJANGO_SECRET") or secrets.token_urlsafe(48)
@@ -35,3 +36,11 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
 }
+
+
+KAFKA_ENABLED = os.getenv("KAFKA_ENABLED", "false").strip().lower() in {
+    "true",
+    "1",
+    "yes",
+}
+KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", DEFAULT_KAFKA_BROKERS)

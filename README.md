@@ -233,3 +233,83 @@ python manage.py test
 ```
 
 See [routes](config/urls.py), [request validation](api/serializers.py) and [service defaults](api/constants.py), plus the [run workflow](api/services.py).
+
+## Publish completed runs to Kafka
+
+Kafka is off by default. Enable it when another application needs to know that a run finished, for example to update a savings report. The existing run endpoint still returns the simulation result directly.
+
+### Start the publisher
+
+Install the updated dependencies and apply the outbox migration in the service environment.
+
+```bash
+python -m pip install -r requirements.txt
+python manage.py migrate
+```
+
+For a local broker, use an existing Kafka installation or start a single temporary broker with Docker in its own terminal.
+
+```bash
+docker run --rm -p 127.0.0.1:9092:9092 apache/kafka:4.2.2
+```
+
+If your broker disables automatic topic creation, provision `energy.run.completed` before publishing. With the Kafka CLI on your PATH, this command creates the topic on a single local broker.
+
+```bash
+kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --create --if-not-exists \
+  --topic energy.run.completed --partitions 1 --replication-factor 1
+```
+
+In the API terminal, enable event creation and start or restart Django.
+
+```bash
+export KAFKA_ENABLED=true
+python manage.py runserver
+```
+
+In another terminal, activate the same environment and point the worker at the same database. The publisher uses a plaintext Kafka connection. Set `KAFKA_BOOTSTRAP_SERVERS` to a comma-separated broker list if needed.
+
+```bash
+source .venv/bin/activate
+export KAFKA_ENABLED=true
+export KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:9092
+python manage.py publish_run_events
+```
+
+Use `python manage.py publish_run_events --once` to process one batch of up to 50 eligible events and exit. A delivery failure stops the batch and gives a nonzero exit code in this mode.
+
+### Read a completed run
+
+[Create a run](#create-a-run) after enabling events. Inspect the topic with the Kafka CLI.
+
+```bash
+kafka-console-consumer.sh --bootstrap-server 127.0.0.1:9092 \
+  --topic energy.run.completed --from-beginning --property print.key=true
+```
+
+The message key is the site UUID. The JSON value contains the cost summary and IDs. For example, the half-hour run above produces a message like this.
+
+```json
+{
+  "event_id": "5757d630-3445-410e-b378-11b82299f166",
+  "event_type": "energy.run.completed",
+  "schema_version": 1,
+  "occurred_at": "2026-06-01T12:31:00+00:00",
+  "site_id": "8351a63f-a269-4549-adbe-59dc43a349fb",
+  "run_id": 1,
+  "baseline_cost_eur": 1.15,
+  "optimized_cost_eur": 0.55,
+  "savings_eur": 0.6
+}
+```
+
+### Delivery and recovery
+
+- With events enabled, Django saves the run and its outbox row in one transaction. If either write fails, both roll back. Runs created while events are disabled stay out of the queue.
+- A stopped worker or unavailable broker leaves committed events in the database. The worker marks delivery only after Kafka acknowledges it. Failed sends become eligible again after 15 seconds. A crashed worker’s claim expires after 30 seconds.
+- Delivery is at least once. A crash between acknowledgement and the database update can cause a repeat. Consumers should deduplicate by `event_id`. Retries may deliver an older run after a newer one.
+- Published rows remain in the database. To check the pending count, run the following command from the service directory.
+
+```bash
+python manage.py shell -c 'from api.models import RunCompletedEvent; print(RunCompletedEvent.objects.filter(published_at__isnull=True).count())'
+```

@@ -3,12 +3,14 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from django.conf import settings
+from django.db import transaction
 from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 
 from .client import ServiceUnavailable, request_service
-from .constants import SLOT_DURATION
-from .models import Demand, Run
+from .constants import RUN_COMPLETED_TOPIC, RUN_EVENT_VERSION, SLOT_DURATION
+from .models import Demand, Run, RunCompletedEvent
 
 Record = dict[str, Any]
 
@@ -112,4 +114,24 @@ def execute_energy_run(
     scenario: Record = dict(rows=rows, battery=battery, jobs=jobs)
     scenario["plan"] = evaluate_scenario(request, site, "optimization", scenario)
     result = evaluate_scenario(request, site, "simulation", scenario)
-    return Run.objects.create(site=site, result={**result, "scenario": scenario})
+    return save_completed_run(site, {**result, "scenario": scenario})
+
+
+@transaction.atomic
+def save_completed_run(site: UUID, result: Record) -> Run:
+    run = Run.objects.create(site=site, result=result)
+    if settings.KAFKA_ENABLED:
+        event = RunCompletedEvent(run=run)
+        event.payload = {
+            "event_id": str(event.id),
+            "event_type": RUN_COMPLETED_TOPIC,
+            "schema_version": RUN_EVENT_VERSION,
+            "occurred_at": run.created.isoformat(),
+            "site_id": str(site),
+            "run_id": run.pk,
+            "baseline_cost_eur": result["baseline"]["cost_eur"],
+            "optimized_cost_eur": result["optimized"]["cost_eur"],
+            "savings_eur": result["savings_eur"],
+        }
+        event.save()
+    return run
