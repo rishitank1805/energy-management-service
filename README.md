@@ -1,27 +1,52 @@
 # Energy Management Service
 
-Use this service to store site demand and estimate how much the site could save by shifting EV charging and battery use to cheaper periods. A run combines readings from the site, asks for a dispatch plan, replays it and saves the comparison.
+Energy Management records how much power a site uses and estimates how much money it could save by changing when it charges vehicles and uses its battery.
 
-## Run locally
+Choose a start time and a number of 15-minute intervals. The service combines the site’s demand with solar readings, electricity prices, battery limits and vehicle charging needs. It asks Optimization for a schedule, then asks Simulation to compare that schedule with charging every vehicle on arrival. It saves both costs and the estimated savings so you can review them later.
 
-Use Python 3.12 or newer and a shell such as Bash or Zsh. Django and Django REST Framework serve the API. You can start the server, check its health and run tests with the other services stopped. See [requirements.txt](requirements.txt) for package versions.
+## Local setup
+
+You’ll need Git, Python 3.12 or newer and a terminal running Bash or Zsh. The default setup uses SQLite. Kafka is optional and off by default.
+
+### 1. Get the code
+
+If you already have the repository, open its directory and skip to step 2.
 
 ```bash
 git clone https://github.com/rishitank1805/energy-management-service.git
 cd energy-management-service
+```
+
+### 2. Install the dependencies and set up the database
+
+Django and Django REST Framework serve the API. The packages are listed in [requirements.txt](requirements.txt).
+
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python manage.py migrate
+```
+
+### 3. Start the server
+
+Run this from the repository directory each time you want to start the service.
+
+```bash
+source .venv/bin/activate
 python manage.py runserver
 ```
 
-On later starts, activate the environment and run `python manage.py runserver` from the repository directory. The default port is `8005`. In a second terminal, try `GET /health/` without a token.
+### 4. Check that it’s running
+
+Leave the server running and open a second terminal. You can check the service on port `8005` even when the other services are stopped.
 
 ```bash
 BASE=http://127.0.0.1:8005
 curl -sS "$BASE/health/"
 ```
+
+You should see this response.
 
 ```json
 {"service": "energy-management"}
